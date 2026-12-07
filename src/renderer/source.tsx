@@ -1,3 +1,4 @@
+import { registerEditorFocus } from './editor-focus'
 import { useEffect, useRef } from 'react'
 import { Compartment, EditorState, type Extension, Prec, Transaction } from '@codemirror/state'
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language'
@@ -127,6 +128,13 @@ export function SourceEditor({ pane, document, settings, group, visible = true }
       ],
     }) })
     editor.current = instance
+    const unregisterFocus = registerEditorFocus(instance.contentDOM, () => {
+      const { doc, selection } = instance.state
+      return () => {
+        if (instance.state.doc === doc && !instance.state.selection.eq(selection)) instance.dispatch({ selection })
+        instance.focus()
+      }
+    })
     const detach = trackScroll(instance.scrollDOM, paneId, group, pane.view.scroll ?? 0)
     const handleCommand = (event: Event) => {
       if (!latest.current.visible || (event as CustomEvent<string>).detail !== paneId) return
@@ -155,7 +163,7 @@ export function SourceEditor({ pane, document, settings, group, visible = true }
     window.addEventListener(findEvent, handleCommand)
     window.addEventListener(mermaidInsertEvent, handleCommand)
     return () => {
-      clearTimeout(composition); detach()
+      unregisterFocus(); clearTimeout(composition); detach()
       window.removeEventListener(selectionEvent, handleCommand); window.removeEventListener(findEvent, handleCommand)
       window.removeEventListener(passageCopyEvent, handleCommand)
       window.removeEventListener(mermaidInsertEvent, handleCommand)

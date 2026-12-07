@@ -1,3 +1,4 @@
+import { registerEditorFocus } from './editor-focus'
 import { useEffect, useRef, useState } from 'react'
 import { Extension, Node, type Editor } from '@tiptap/core'
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, useEditorState, type NodeViewProps } from '@tiptap/react'
@@ -163,7 +164,18 @@ export function RichEditor({ pane, document, settings, group, visible }: {
   useEffect(() => {
     if (!visible || !editor || editor.isDestroyed) return
     const dom = editor.view.dom
+    const unregisterFocus = registerEditorFocus(dom, () => {
+      const { doc, selection } = editor.state
+      return () => {
+        if (editor.isDestroyed) return
+        if (editor.state.doc === doc && !editor.state.selection.eq(selection)) {
+          editor.view.dispatch(editor.state.tr.setSelection(selection))
+        }
+        editor.view.focus()
+      }
+    })
     if (dom.closest('[data-active-pane="true"]') && !dom.ownerDocument.querySelector('dialog[open]')) editor.view.focus()
+    return unregisterFocus
   }, [editor, visible])
   useEffect(() => {
     if (!editor || editor.isDestroyed || editor.view.composing) return

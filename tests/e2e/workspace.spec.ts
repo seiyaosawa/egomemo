@@ -119,15 +119,16 @@ async function readyTerminal(app: ElectronApplication, page: Page) {
 }
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO8C6f8AAAAASUVORK5CYII=', 'base64')
 
-function pdfFixture() {
+function pdfFixture(pages = 1) {
   const stream = 'BT /F1 18 Tf 45 210 Td (Review PDF) Tj ET'
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Pages /Kids [3 0 R' + Array.from({ length: pages - 1 }, (_, i) => ' ' + (i + 6) + ' 0 R').join('') + '] /Count ' + pages + ' >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 260] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
     '<< /Length ' + stream.length + ' >>\nstream\n' + stream + '\nendstream',
   ]
+  objects.push(...Array.from({ length: pages - 1 }, () => objects[2]))
   let data = '%PDF-1.4\n'
   const offsets = [0]
   for (const [index, object] of objects.entries()) {
@@ -541,6 +542,52 @@ test('imports folder contents into Notes and can create notes both inside and at
   expect(await readFile(join(root, 'Projects', 'nested', 'plan.md'), 'utf8')).toBe('# Imported folder\n')
   await expect(readFile(join(sourceFolder, 'Untitled.md'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
+
+for (const editorMode of ['source', 'rich'] as const) {
+  test.describe('pane swap in ' + editorMode, () => {
+    test.use({ editorMode })
+
+    test('keeps keyboard input at the same caret and preserves the PDF page', async ({ egomemo }) => {
+      const { page, root } = egomemo
+      await writeFile(join(root, 'Reference.pdf'), pdfFixture(7))
+      await mode(page, 'Split Right').click()
+      await openFile(page, 'Reference.pdf')
+      const note = page.getByRole('region', { name: 'Untitled.md', exact: true })
+      const pdf = page.getByRole('region', { name: 'Reference.pdf', exact: true })
+      const editor = note.locator(editorMode === 'source' ? '.cm-content' : '.tiptap')
+      const pageNumber = pdf.locator('.page-number')
+      await expect(pdf.locator('.pdf-page canvas')).toBeVisible()
+      await pageNumber.fill('7')
+      await expect(pdf.locator('.pdf-page canvas')).toHaveAttribute('aria-label', /7$/)
+      const originalX = (await note.boundingBox())!.x
+      const swap = (from: typeof note, to: typeof note) =>
+        from.locator('.pane-name').dragTo(to.locator('.pane-body'), { targetPosition: { x: 120, y: 160 } })
+
+      await editor.fill('hello world')
+      // Leave the caret between the words without using an editor-internal API.
+      for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowLeft')
+      await swap(note, pdf)
+      await expect.poll(async () => (await note.boundingBox())!.x).toBeGreaterThan(originalX)
+      await page.keyboard.type('XYZ')
+      await expect(editor).toHaveText('helloXYZ world')
+      await expect(pdf.locator('.pdf-page canvas')).toHaveAttribute('aria-label', /7$/)
+
+      // Starting a drag in the other pane must still follow the focused note.
+      await swap(pdf, note)
+      await expect.poll(async () => (await note.boundingBox())!.x).toBe(originalX)
+      await page.keyboard.type('!')
+      await expect(editor).toHaveText('helloXYZ! world')
+
+      // A previously focused note must not steal focus from a non-editor.
+      await pageNumber.focus()
+      await expect(pageNumber).toBeFocused()
+      await swap(note, pdf)
+      await expect.poll(async () => (await note.boundingBox())!.x).toBeGreaterThan(originalX)
+      await expect(editor).not.toBeFocused()
+      await expect(pdf.locator('.pdf-page canvas')).toHaveAttribute('aria-label', /7$/)
+    })
+  })
+}
 
 test('swaps panes by drag and routes a trusted external HTML file drop to the target pane', async ({ egomemo }, testInfo) => {
   const { app, page, root, temp, output } = egomemo

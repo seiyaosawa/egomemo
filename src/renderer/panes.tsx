@@ -1,3 +1,4 @@
+import { captureEditorFocus } from './editor-focus'
 import { translateKnown } from '../shared/localization'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent, type ReactNode } from 'react'
 import { ArrowDownToLine, Code2, Columns2, Ellipsis, Eye, EyeOff, FilePlus2, GitBranch, Link2, Maximize2, Minimize2, PanelRightOpen, Type,
@@ -22,6 +23,7 @@ const HtmlViewer = lazy(() => import('./viewers/media').then(module => ({ defaul
 const StructureViewer = lazy(() => import('./viewers/structured').then(module => ({ default: module.StructureViewer })))
 const CsvViewer = lazy(() => import('./viewers/structured').then(module => ({ default: module.CsvViewer })))
 const dragPane = 'application/x-egomemo-pane'
+type PaneDrag = { id: string; restore: ReturnType<typeof captureEditorFocus>; dropped: boolean }
 function dropEdge(event: DragEvent<HTMLElement>): PaneEdge | 'center' {
   const rect = event.currentTarget.getBoundingClientRect()
   const x = event.clientX - rect.left
@@ -139,8 +141,8 @@ function FilePane({ pane, settings, group, dark }: {
   </div>
 }
 type Rect = { left: number; top: number; width: number; height: number }
-function PanePanel({ pane, tab, settings, rect, hidden, dark }: {
-  pane: Pane; tab: WorkspaceTab; settings: Settings; rect: Rect; hidden: boolean; dark: boolean;
+function PanePanel({ pane, tab, settings, rect, hidden, dark, drag }: {
+  pane: Pane; tab: WorkspaceTab; settings: Settings; rect: Rect; hidden: boolean; dark: boolean; drag: { current: PaneDrag | null };
 }) {
   const { id, content } = pane
   const path = content.kind === 'file' ? content.path : null
@@ -192,15 +194,29 @@ function PanePanel({ pane, tab, settings, rect, hidden, dark }: {
       event.preventDefault()
       event.currentTarget.removeAttribute('data-pane-drop')
       dockPane(other, id, dropEdge(event))
+      if (drag.current?.id === other) drag.current.dropped = true
     }}>
     <header className="pane-toolbar">
       <div className="pane-name" title={path ?? paneTitle(pane)} draggable
+        onPointerDown={event => {
+          if (event.button !== 0) return
+          drag.current = { id, restore: captureEditorFocus(event.currentTarget.closest('.workspace-panes')), dropped: false }
+        }}
         onDragStart={event => {
           event.dataTransfer.effectAllowed = 'move'
           event.dataTransfer.setData(dragPane, id)
           document.documentElement.dataset.paneDrag = id
         }}
         onDragEnd={() => {
+          const completed = drag.current
+          drag.current = null
+          if (completed?.id === id && completed.dropped && completed.restore) {
+            requestAnimationFrame(() => {
+              if (drag.current) return
+              const focused = completed.restore?.()
+              if (focused) selectPane(focused)
+            })
+          }
           document.documentElement.removeAttribute('data-pane-drag')
           document.querySelectorAll('[data-pane-drop]').forEach(pane => pane.removeAttribute('data-pane-drop'))
         }}>
@@ -298,6 +314,7 @@ export function WorkspacePanes({ dark }: { dark: boolean }) {
   const data = useApp(state => state.model!)
   const tab = activeTab(data.workspace)
   const host = useRef<HTMLElement>(null)
+  const drag = useRef<PaneDrag | null>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   useLayoutEffect(() => {
     const main = host.current!
@@ -313,7 +330,7 @@ export function WorkspacePanes({ dark }: { dark: boolean }) {
   layoutRects(tab.layout, full, '', panes, handles)
   return <main ref={host} className="workspace-panes" data-pane-count={tab.panes.length} aria-label="Workspace panes">
     {/* Keep pane DOM in creation order so moving a split preserves live editors and PTYs. */}
-    {tab.panes.map(pane => <PanePanel key={pane.id} tab={tab} pane={pane} settings={data.settings} dark={dark}
+    {tab.panes.map(pane => <PanePanel key={pane.id} tab={tab} pane={pane} settings={data.settings} dark={dark} drag={drag}
       rect={tab.maximized === pane.id ? full : panes.get(pane.id)!} hidden={!!tab.maximized && tab.maximized !== pane.id} />)}
     {!tab.maximized && handles.map(handle => <SplitHandle key={tab.id + ':' + handle.branch} handle={handle} />)}
   </main>

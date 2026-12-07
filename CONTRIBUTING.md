@@ -14,17 +14,18 @@ For a feature request, describe what you were trying to do and what got in the w
 
 ## Submit a pull request
 
-Fork the repository and create a branch from `main`. Use the [development guide](docs/guide.md#build-from-source) for setup. To start the development app, run `pnpm dev`.
+Fork the repository and create a branch from `main`. Use the [development guide](docs/guide.md#build-from-source) for setup. To start the development app, run `cargo run --locked`.
 
 Before opening a PR for a code change, run:
 
 ```sh
-pnpm typecheck
-pnpm lint
-pnpm test
+cargo fmt --all -- --check
+cargo check --locked --all-targets
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 ```
 
-For interface changes, also run the relevant `pnpm test:e2e` tests if you can, or describe what you checked manually on macOS. For documentation-only changes, preview the Markdown and check its links.
+For interface changes, describe the flows you verified in the native app on macOS. For documentation-only changes, preview the Markdown and check its links.
 
 Keep the PR focused. Say what changed, why, and how you checked it. Link the related issue if there is one, and attach a screenshot for visible changes if it helps explain the difference.
 
